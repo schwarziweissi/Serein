@@ -670,6 +670,8 @@ pub struct MessagingUi {
 	/// into the next participant rather than restarting at the first.
 	tile_profile_last: Option<Id>,
 	ring_request: Option<(Id, u64, Id, bool)>,
+	/// `(channel, input time)` when the active ring pulse started; cleared once ringing stops.
+	ring_pulse: Option<(Id, f64)>,
 	voice_moderation: Option<(Id, Id, Id, model::server_admin::VoiceChange)>,
 	stream_preview_open: Option<((Id, Id, Id), u64)>,
 	stream_preview_hover: Option<((Id, Id, Id), egui::Rect)>,
@@ -6183,6 +6185,7 @@ impl MessagingUi {
 		self.conversation_shown = None;
 	}
 	fn show_frame(&mut self, ui: &mut egui::Ui, state: &mut State) -> Vec<Command> {
+		self.sync_ring_pulse(ui, state);
 		let focused = ui.ctx().memory(|m| m.focused()).or(self.focus_prev_frame);
 		crate::text_menu::begin_frame(ui.ctx(), focused);
 		self.clear_inactive_composer_undo(ui.ctx(), state.generation, state.selected);

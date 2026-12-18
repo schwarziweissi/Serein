@@ -2,7 +2,7 @@
 use client_core::{State, auth::AuthState};
 use model::{
 	Id, PresenceStatus,
-	notification_preferences::{Device, Sound},
+	notification_preferences::{Device, INCOMING_RING_INTERVAL, OUTGOING_RING_INTERVAL, Sound},
 };
 use std::time::{Duration, Instant};
 
@@ -93,9 +93,9 @@ impl Runtime {
 		}
 		if let Some(((_, cue), played)) = &mut self.ring {
 			let interval = if *cue == Sound::OutgoingRing {
-				crate::notification_sounds::OUTGOING_RING_INTERVAL
+				OUTGOING_RING_INTERVAL
 			} else {
-				crate::notification_sounds::RING_INTERVAL
+				INCOMING_RING_INTERVAL
 			};
 			if now.duration_since(*played) >= interval {
 				*played = now;

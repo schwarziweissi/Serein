@@ -11,10 +11,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-// Each complete ringtone plus a short gap; shared with the automatic call timers.
-pub const RING_INTERVAL: Duration = Duration::from_secs(6);
-pub const OUTGOING_RING_INTERVAL: Duration = Duration::from_secs(3);
-
 #[derive(Default)]
 pub struct Sounds {
 	send: Option<SyncSender<(u64, Sound, u8)>>,
@@ -323,6 +319,7 @@ fn callback<T: cpal::SizedSample + cpal::FromSample<f32>>(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use model::notification_preferences::{INCOMING_RING_INTERVAL, OUTGOING_RING_INTERVAL};
 	#[test]
 	fn callback_drains_delayed_output_and_cancellation_is_request_local() {
 		let config = cpal::StreamConfig {
@@ -447,7 +444,8 @@ mod tests {
 				);
 				assert!(cue.iter().flatten().any(|s| s.abs() > 0.01));
 				assert!(
-					Duration::from_secs_f64(seconds) + Duration::from_millis(100) < RING_INTERVAL
+					Duration::from_secs_f64(seconds) + Duration::from_millis(100)
+						< INCOMING_RING_INTERVAL
 				);
 			}
 		}

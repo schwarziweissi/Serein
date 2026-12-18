@@ -1,4 +1,10 @@
 //! Device-local notification choices. Account notification preferences live separately.
+use std::time::Duration;
+
+/// Time from one incoming ringtone start to the next, including the gap after its clip.
+pub const INCOMING_RING_INTERVAL: Duration = Duration::from_secs(6);
+/// Time from one outgoing ringtone start to the next, including the gap after its clip.
+pub const OUTGOING_RING_INTERVAL: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Device {

@@ -9,6 +9,7 @@ use client_core::{
 use egui::RichText;
 use model::{
 	Id,
+	notification_preferences::{INCOMING_RING_INTERVAL, OUTGOING_RING_INTERVAL},
 	server_admin::VoiceChange,
 	voice_settings::{CameraFrameRate, InputProfile, MicrophoneQuality, NoiseSuppression},
 };
@@ -3365,6 +3366,24 @@ impl MessagingUi {
 		}
 	}
 
+	/// Anchors the ring pulse when the active call starts ringing and clears it once ringing stops.
+	pub(super) fn sync_ring_pulse(&mut self, ui: &egui::Ui, state: &State) {
+		let ringing = state
+			.voice
+			.active
+			.as_ref()
+			.filter(|call| call.phase != Phase::Failed)
+			.map(|call| call.channel)
+			.filter(|channel| !state.voice.ringing(*channel).is_empty());
+		match ringing {
+			Some(channel) if self.ring_pulse.is_some_and(|(id, _)| id == channel) => {}
+			Some(channel) => {
+				self.ring_pulse = Some((channel, ui.input(|input| input.time)));
+			}
+			None => self.ring_pulse = None,
+		}
+	}
+
 	fn participant_tile(
 		&mut self,
 		ui: &mut egui::Ui,
@@ -3451,7 +3470,20 @@ impl MessagingUi {
 			avatar_ui.set_opacity(0.45);
 		}
 		if ringing && video.is_none() {
-			ringing_pulse(ui, avatar_rect);
+			let started = match self.ring_pulse {
+				Some((channel, started)) if channel == entry.channel => started,
+				_ => {
+					let started = ui.input(|input| input.time);
+					self.ring_pulse = Some((entry.channel, started));
+					started
+				}
+			};
+			let interval = if state.voice.incoming == Some(entry.channel) {
+				INCOMING_RING_INTERVAL
+			} else {
+				OUTGOING_RING_INTERVAL
+			};
+			ringing_pulse(ui, avatar_rect, started, interval);
 		}
 		let avatar = if let Some(user) = user {
 			self.avatars
@@ -6438,9 +6470,10 @@ fn chrome_shade(ui: &egui::Ui, stage: egui::Rect, height: f32, top: bool, reveal
 }
 
 /// Discord's ringing seat: a grey ring breathing outward from the avatar.
-fn ringing_pulse(ui: &egui::Ui, avatar: egui::Rect) {
-	const PERIOD: f64 = 1.6;
-	let phase = (ui.input(|input| input.time) % PERIOD / PERIOD) as f32;
+fn ringing_pulse(ui: &egui::Ui, avatar: egui::Rect, started: f64, interval: std::time::Duration) {
+	let period = interval.as_secs_f64();
+	let elapsed = (ui.input(|input| input.time) - started).max(0.0);
+	let phase = (elapsed % period / period) as f32;
 	ui.painter().circle_stroke(
 		avatar.center(),
 		avatar.width() * 0.5 + 4.0 + phase * 14.0,
@@ -8071,6 +8104,100 @@ mod tests {
 		view.apply_ring_request(&mut state, &mut commands);
 		assert!(commands.is_empty());
 		assert!(view.ring_request.is_none());
+	}
+
+	#[test]
+	fn ringing_pulse_anchors_to_ring_start_and_follows_ringtone_interval() {
+		let mut state = test_support::call_demo_state();
+		let call = state.voice.active.as_mut().unwrap();
+		let channel = call.channel;
+		call.participants.retain(|p| p.user == Id(1));
+		state.demo = false;
+		state.apply_voice(client_core::voice::Event::Call {
+			channel,
+			ringing: Some(vec![Id(2)]),
+			participants: None,
+			unavailable: false,
+		});
+		let ctx = egui::Context::default();
+		let mut view = MessagingUi::default();
+		let render = |view: &mut MessagingUi, state: &State, time: f64| {
+			let entries = stage_participants(state, channel);
+			let output = ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(900.0, 480.0),
+					)),
+					time: Some(time),
+					..Default::default()
+				},
+				|ui| {
+					view.sync_ring_pulse(ui, state);
+					view.participant_tiles(ui, state, channel, &entries, false);
+				},
+			);
+			fn radii(shape: &egui::Shape, out: &mut Vec<f32>) {
+				match shape {
+					egui::Shape::Circle(circle)
+						if circle.fill == egui::Color32::TRANSPARENT
+							&& circle.stroke.width == 3.0 =>
+					{
+						out.push(circle.radius);
+					}
+					egui::Shape::Vec(shapes) => {
+						for shape in shapes {
+							radii(shape, out);
+						}
+					}
+					_ => {}
+				}
+			}
+			let mut out = Vec::new();
+			for shape in &output.shapes {
+				radii(&shape.shape, &mut out);
+			}
+			output.drop_without_applying_deltas();
+			out
+		};
+		let first = render(&mut view, &state, 10.0);
+		assert_eq!(first.len(), 1, "one ring pulse is painted: {first:?}");
+		let mid = render(&mut view, &state, 11.5);
+		assert_eq!(mid.len(), 1);
+		assert!(
+			(mid[0] - first[0] - 7.0).abs() < 0.01,
+			"half the 3s ring interval expands halfway: {first:?} -> {mid:?}"
+		);
+		let repeat = render(&mut view, &state, 13.0);
+		assert_eq!(repeat.len(), 1);
+		assert!(
+			(repeat[0] - first[0]).abs() < 0.01,
+			"the pulse repeats each ringtone interval: {first:?} -> {repeat:?}"
+		);
+		state.apply_voice(client_core::voice::Event::Call {
+			channel,
+			ringing: Some(vec![]),
+			participants: None,
+			unavailable: false,
+		});
+		let stopped = render(&mut view, &state, 14.0);
+		assert!(
+			stopped.is_empty(),
+			"stopping ringing removes the pulse: {stopped:?}"
+		);
+		assert!(view.ring_pulse.is_none());
+		state.apply_voice(client_core::voice::Event::Call {
+			channel,
+			ringing: Some(vec![Id(2)]),
+			participants: None,
+			unavailable: false,
+		});
+		let restarted = render(&mut view, &state, 20.0);
+		assert_eq!(restarted.len(), 1);
+		assert!(
+			(restarted[0] - first[0]).abs() < 0.01,
+			"ringing again starts from phase zero: {first:?} -> {restarted:?}"
+		);
 	}
 
 	#[test]
